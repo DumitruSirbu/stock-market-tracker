@@ -98,8 +98,9 @@ def apply_broker_filter(d: pd.DataFrame) -> pd.DataFrame:
 def country_note(cs: dict, r) -> str:
     """One line saying where the numbers come from, or why there are none."""
     if cs["countries"]:
+        method = cs.get("method") or "Weights of all holdings added up per country."
         note = (f"Source: {source_link(cs)}, holdings as of {cs.get('as_of') or 'date not stated in the file'}, "
-                f"downloaded {cs.get('fetched') or 'today'}. Weights of all holdings added up per country.")
+                f"downloaded {cs.get('fetched') or 'today'}. {method}")
         if cs.get("note"):
             note += f" {cs['note']}"
         if cs.get("stale_error"):
@@ -114,7 +115,7 @@ def source_link(cs: dict) -> str:
     if cs.get("url"):
         return f"[{provider} holdings file]({cs['url']})"
     if cs.get("page"):
-        return f"{provider} holdings data ([fund page]({cs['page']}))"
+        return f"{provider} data ([fund page]({cs['page']}))"
     return provider
 
 

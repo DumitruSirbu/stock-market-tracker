@@ -42,7 +42,7 @@ cd etf-dashboard && source .venv/bin/activate && streamlit run app.py
 | ETF list and facts (TER, size, Acc/Dist, replication, domicile, inception) | `data/universe.csv`, checked against justETF in Dec 2026 | Edit this file to add or remove ETFs. Confirm facts on the issuer's page before buying. |
 | Daily prices (Xetra, EUR, dividends included) | Yahoo Finance via `yfinance` | Personal use only. Cached in `data/cache.sqlite`. |
 | Top holdings and sectors | Yahoo Finance via `yfinance` | Often missing for European ETFs; the app links to justETF instead. |
-| Country split | Each provider's own full holdings list (iShares, Vanguard, Xtrackers, SPDR, Amundi, VanEck), addresses in `data/holdings_sources.csv` | Refreshed at most once a week, cached in `data/cache.sqlite`. Weights of all holdings added up per country. Vanguard updates monthly. Xtrackers files state no date. UBS has no readable file, so UETW links to justETF. |
+| Country split | Each provider's own full holdings list (iShares, Vanguard, Xtrackers, SPDR, Amundi, VanEck), addresses in `data/holdings_sources.csv` | Refreshed at most once a week, cached in `data/cache.sqlite`. Weights of all holdings added up per country; for Vanguard, Vanguard's own monthly country breakdown (holdings added up only if it is missing). Xtrackers files state no date. UBS has no readable file, so UETW links to justETF. |
 
 To add an ETF, add a row to `data/universe.csv` with its Yahoo ticker (Xetra tickers end in `.DE`) and ISIN.
 For its country split, also add a row to `data/holdings_sources.csv` (copy one from the same provider).

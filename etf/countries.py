@@ -56,9 +56,11 @@ NOT_A_COUNTRY = {"", "-", "nan", "none", "n/a", "cash", "cash and/or derivatives
 
 
 class Holdings(NamedTuple):
-    """What every parser returns: one row per holding ("country", "weight" in %) and the as-of date."""
+    """What every parser returns: rows with "country" and "weight" (in %), the as-of date, and optionally
+    a sentence on how the countries were worked out (shown under the chart instead of the default)."""
     table: pd.DataFrame
     as_of: Optional[str]
+    method: Optional[str] = None
 
 
 def load_sources() -> pd.DataFrame:
@@ -127,7 +129,8 @@ def ishares_file_url(yf_ticker: str, isin: str) -> str:
                                    portfolio_id=match[0]["portfolioId"])
 
 
-# Vanguard: holdings come from the website's GraphQL API, at most 1500 per page.
+# Vanguard: the website's GraphQL API gives Vanguard's own country breakdown of the fund, and the full
+# holdings (at most 1500 per page), which are only used if the breakdown is missing.
 VANGUARD_PAGE_SIZE = 1500
 VANGUARD_MAX_PAGES = 20
 VANGUARD_QUERY = """
@@ -141,24 +144,40 @@ query($portIds: [String!]!, $lastItemKey: String) {
 }""" % VANGUARD_PAGE_SIZE
 
 
+VANGUARD_ALLOCATION_QUERY = """
+query($portIds: [String!]!) {
+  funds(portIds: $portIds) { marketAllocation { date countryName fundMktPercent regionName } }
+}"""
+
+
 def fetch_vanguard(source) -> bytes:
-    """All holdings of one fund (source fund_id = Vanguard port ID), as a JSON list."""
+    """Country breakdown and all holdings of one fund (source fund_id = Vanguard port ID), as JSON."""
+    answer = _vanguard_query(source["url"], VANGUARD_ALLOCATION_QUERY, {"portIds": [source["fund_id"]]})
+    allocation = answer["funds"][0]["marketAllocation"] if answer.get("funds") else []
+    return json.dumps({"allocation": allocation or [], "holdings": _vanguard_holdings(source)}).encode()
+
+
+def _vanguard_holdings(source) -> list:
     items, last_key = [], None
     for _ in range(VANGUARD_MAX_PAGES):
         page = _vanguard_page(source["url"], source["fund_id"], last_key)
         items += page["items"]
         last_key = page["lastItemKey"]
         if not last_key or len(items) >= page["totalHoldings"]:
-            return json.dumps(items).encode()
+            return items
     raise ValueError(f"Vanguard returned more than {VANGUARD_MAX_PAGES} pages of holdings")
 
 
 def _vanguard_page(url: str, port_id: str, last_key: Optional[str]) -> dict:
-    answer = _post_json(url, {"query": VANGUARD_QUERY, "variables": {"portIds": [port_id], "lastItemKey": last_key}})
+    funds = _vanguard_query(url, VANGUARD_QUERY, {"portIds": [port_id], "lastItemKey": last_key})["borHoldings"]
+    return (funds[0] if isinstance(funds, list) else funds)["holdings"]
+
+
+def _vanguard_query(url: str, query: str, variables: dict) -> dict:
+    answer = _post_json(url, {"query": query, "variables": variables})
     if answer.get("errors"):
         raise ValueError(f"Vanguard API error: {answer['errors'][0].get('message')}")
-    funds = answer["data"]["borHoldings"]
-    return (funds[0] if isinstance(funds, list) else funds)["holdings"]
+    return answer["data"]
 
 
 # Amundi: holdings come from the website's product API (source fund_id = ISIN).
@@ -209,14 +228,58 @@ def parse_spdr_xlsx(raw: bytes) -> Holdings:
     return Holdings(table.dropna(subset=["weight"]), _date_from(as_of_row[0][1]) if as_of_row else None)
 
 
-VANGUARD_COUNTRY_NOTE = ("Country is where the stock is listed, not where the company is based: for example, "
-                         "Chinese companies listed in Hong Kong count as Hong Kong. Vanguard publishes holdings "
-                         "once a month.")
+VANGUARD_BREAKDOWN_METHOD = "Vanguard's own country breakdown of the fund (published monthly), as of {date}."
+VANGUARD_HOLDINGS_METHOD = (
+    "Vanguard's country breakdown was missing, so the weights of all holdings were added up per country. "
+    "Here country is where the stock is listed, not where the company is based: for example, Chinese "
+    "companies listed in Hong Kong count as Hong Kong. Vanguard publishes holdings once a month.")
+ALLOWED_GAP_FROM_100 = 1.0
 
 
 def parse_vanguard_json(raw: bytes) -> Holdings:
+    """Vanguard's own country breakdown if it is usable, otherwise the holdings added up per country."""
+    data = json.loads(raw)
+    breakdown = vanguard_country_breakdown(data["allocation"])
+    if breakdown is not None:
+        as_of = _date_from(breakdown.attrs["date"])
+        return Holdings(breakdown, as_of, VANGUARD_BREAKDOWN_METHOD.format(date=as_of))
+    holdings = _vanguard_holdings_by_country(data["holdings"])
+    return holdings._replace(method=VANGUARD_HOLDINGS_METHOD)
+
+
+def vanguard_country_breakdown(allocation: list) -> Optional[pd.DataFrame]:
+    """Pick the fund's country table out of Vanguard's "marketAllocation" answer, or None if there is none.
+
+    The answer is several tables one after another (a country appearing again means a new table starts).
+    One of them also has region subtotal rows (rows without a country name), which would count everything
+    twice. We use the first table that has no subtotal rows and adds up to about 100%.
+    """
+    for rows in _split_into_tables(allocation):
+        if any(not row["countryName"] for row in rows):
+            continue
+        table = pd.DataFrame({"country": [row["countryName"] for row in rows],
+                              "weight": [row["fundMktPercent"] or 0.0 for row in rows]})
+        if abs(table["weight"].sum() - 100) <= ALLOWED_GAP_FROM_100:
+            table.attrs["date"] = max(row["date"] for row in rows)
+            return table
+    return None
+
+
+def _split_into_tables(allocation: list) -> list:
+    tables, seen = [[]], set()
+    for row in allocation:
+        key = row["countryName"] or f"subtotal {row['regionName']}"
+        if key in seen:
+            tables.append([])
+            seen = set()
+        seen.add(key)
+        tables[-1].append(row)
+    return [rows for rows in tables if rows]
+
+
+def _vanguard_holdings_by_country(items: list) -> Holdings:
     """Country is an ISO code ("US"); only rows whose security type starts with "EQ." are shares."""
-    items = pd.DataFrame(json.loads(raw))
+    items = pd.DataFrame(items)
     is_share = items["securityType"].fillna("").str.startswith("EQ.")
     countries = items["bloombergIsoCountry"].fillna("").map(country_name_from_code).where(is_share, CASH)
     table = pd.DataFrame({"country": countries, "weight": pd.to_numeric(items["marketValuePercentage"])})
@@ -252,7 +315,7 @@ class Provider(NamedTuple):
 # The "parser" column of holdings_sources.csv picks one of these.
 PROVIDERS = {
     "ishares_csv": Provider(fetch_ishares, parse_ishares_csv),
-    "vanguard_json": Provider(fetch_vanguard, parse_vanguard_json, VANGUARD_COUNTRY_NOTE),
+    "vanguard_json": Provider(fetch_vanguard, parse_vanguard_json),
     "xtrackers_xlsx": Provider(fetch_from_url, parse_xtrackers_xlsx),
     "spdr_xlsx": Provider(fetch_from_url, parse_spdr_xlsx, SPDR_COUNTRY_NOTE),
     "amundi_json": Provider(fetch_amundi, parse_amundi_json),
@@ -346,7 +409,8 @@ def country_split(ticker: str, force: bool = False) -> dict:
 
 
 def _download_split(ticker: str) -> dict:
-    result = {"countries": {}, "as_of": None, "source": None, "url": None, "page": None, "note": None, "error": None}
+    result = {"countries": {}, "as_of": None, "source": None, "url": None, "page": None, "note": None,
+              "method": None, "error": None}
     sources = load_sources()
     match = sources[sources["yf_ticker"] == ticker]
     if match.empty or not match.iloc[0]["parser"]:
@@ -364,7 +428,7 @@ def _download_split(ticker: str) -> dict:
         split = by_country(holdings.table)
         if split.empty:
             raise ValueError("the file had no holdings with a country")
-        result.update(countries=split.to_dict(), as_of=holdings.as_of)
+        result.update(countries=split.to_dict(), as_of=holdings.as_of, method=holdings.method)
     except Exception as error:  # any download or format problem: show the reason instead of crashing
         result["error"] = f"Download or reading failed: {str(error)[:160]}"
     return result
@@ -376,7 +440,7 @@ def _demo_split() -> dict:
                  "France": 2.3, "Switzerland": 2.2, "Germany": 2.0, "Taiwan": 1.9, "India": 1.8, "Australia": 1.7,
                  "South Korea": 1.1, "Netherlands": 1.0, "Spain": 0.8, "Sweden": 0.7, CASH: 0.4}
     return {"countries": countries, "as_of": "2026-12-12", "source": "Demo", "url": None, "page": None,
-            "note": None, "error": None, "fetched": "today"}
+            "note": None, "method": None, "error": None, "fetched": "today"}
 
 
 def top_n(countries: dict, n: int = 10) -> pd.Series:
