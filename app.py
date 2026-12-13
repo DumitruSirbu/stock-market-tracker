@@ -4,16 +4,30 @@ Run with:  streamlit run app.py
 """
 from __future__ import annotations
 
+import inspect
+
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
-from etf import market, metrics
+from etf import countries, market, metrics
 from etf.learn import CONCEPTS, GLOSSARY
 from etf.universe import BROKER_CHOICES, load_brokers, load_universe, save_brokers
 
 st.set_page_config(page_title="ETF dashboard", layout="wide")
+
+# Streamlit 1.50 (the newest that runs on macOS's built-in Python 3.9) has no width= for charts
+# and shows a yellow warning box if it gets one; newer versions prefer width= over use_container_width.
+CHART_HAS_WIDTH = "width" in inspect.signature(st.plotly_chart).parameters
+
+
+def show_chart(fig) -> None:
+    """Draw a Plotly chart at full width, on old and new Streamlit versions."""
+    if CHART_HAS_WIDTH:
+        st.plotly_chart(fig, width="stretch")
+    else:
+        st.plotly_chart(fig, use_container_width=True)
 
 
 def tip(term: str) -> str:
@@ -79,6 +93,54 @@ def apply_broker_filter(d: pd.DataFrame) -> pd.DataFrame:
         d = d[~((d["ibkr"] == "No") & (d["xtb"] == "No"))]
     return d
 
+
+
+def country_note(cs: dict, r) -> str:
+    """One line saying where the numbers come from, or why there are none."""
+    if cs["countries"]:
+        method = cs.get("method") or "Weights of all holdings added up per country."
+        note = (f"Source: {source_link(cs)}, holdings as of {cs.get('as_of') or 'date not stated in the file'}, "
+                f"downloaded {cs.get('fetched') or 'today'}. {method}")
+        if cs.get("note"):
+            note += f" {cs['note']}"
+        if cs.get("stale_error"):
+            note += f" The latest refresh failed, so this is the last saved copy ({cs['stale_error']})."
+        return note
+    return f"{cs.get('error') or 'No country data.'} See the countries on the [justETF profile]({r['justetf_url']})."
+
+
+def source_link(cs: dict) -> str:
+    """Link to the downloaded file, or to the fund page when the data came from a web API."""
+    provider = cs.get("source") or "provider"
+    if cs.get("url"):
+        return f"[{provider} holdings file]({cs['url']})"
+    if cs.get("page"):
+        return f"{provider} data ([fund page]({cs['page']}))"
+    return provider
+
+
+def show_country_split(cs: dict, r) -> None:
+    if not cs["countries"]:
+        st.info(country_note(cs, r))
+        return
+    allc = pd.Series(cs["countries"], dtype=float)
+    top = countries.top_n(cs["countries"], 10)
+    left, right = st.columns([3, 2])
+    with left:
+        colors = ["#95a5a6" if k in ("All other countries", countries.CASH) else "#2e86c1" for k in top.index]
+        fig = go.Figure(go.Bar(x=top.values[::-1], y=top.index[::-1], orientation="h", marker_color=colors[::-1],
+                               text=[f"{v:.1f}%" for v in top.values[::-1]], textposition="outside"))
+        fig.update_layout(height=40 + 30 * len(top), margin=dict(t=10, b=10, r=40), xaxis_title="% of fund")
+        show_chart(fig)
+    with right:
+        n = len(allc.drop(countries.CASH, errors="ignore"))
+        biggest = allc.drop(countries.CASH, errors="ignore")
+        st.metric("Largest country", f"{biggest.index[0]} {biggest.iloc[0]:.1f}%" if n else "n/a")
+        st.metric("Number of countries", n)
+        with st.expander("All countries (table)"):
+            st.dataframe(pd.DataFrame({"Country": allc.index, "% of fund": allc.values.round(2)}),
+                         hide_index=True, width="stretch")
+    st.caption(country_note(cs, r))
 
 label = dict(zip(df["yf_ticker"], df["yf_ticker"].str.replace(".DE", "", regex=False) + " · " + df["name"]))
 
@@ -146,7 +208,7 @@ if page == "Explore":
         fig = px.scatter(sc, x="ter_pct", y=sc["vol_3y"] * 100, color="category", size=sc["fund_size_eur_m"].fillna(100).clip(lower=100) ** 0.5,
                          hover_name="name", labels={"ter_pct": "TER %", "y": "Volatility 3y %", "category": "Type"})
         fig.update_layout(height=420, margin=dict(t=10))
-        st.plotly_chart(fig, width="stretch")
+        show_chart(fig)
         st.caption("Bottom-left is cheap and calm. Bubble size is fund size. Sector and theme funds sit top-right: more expensive and bumpier.")
 
 elif page == "Fund details":
@@ -181,17 +243,17 @@ elif page == "Fund details":
             st.markdown("**Price (EUR, dividends included)** and **drawdown from previous peak**")
             fig = go.Figure(go.Scatter(x=s.index, y=s, name="Price", line=dict(width=1.5)))
             fig.update_layout(height=300, margin=dict(t=10, b=10))
-            st.plotly_chart(fig, width="stretch")
+            show_chart(fig)
             dd = metrics.drawdown_series(s) * 100
             fig = go.Figure(go.Scatter(x=dd.index, y=dd, fill="tozeroy", line=dict(width=1, color="#c0392b"), name="Drawdown %"))
             fig.update_layout(height=200, margin=dict(t=10, b=10), yaxis_title="%")
-            st.plotly_chart(fig, width="stretch")
+            show_chart(fig)
         with right:
             st.markdown("**Return per calendar year**")
             cy = metrics.calendar_years(s) * 100
             fig = go.Figure(go.Bar(x=cy.index.astype(str), y=cy.round(1), marker_color=["#27ae60" if v >= 0 else "#c0392b" for v in cy]))
             fig.update_layout(height=520, margin=dict(t=10, b=10), yaxis_title="%")
-            st.plotly_chart(fig, width="stretch")
+            show_chart(fig)
         st.caption(f"Price history from {s.index[0].date()} to {s.index[-1].date()}. Xetra listing in EUR, so returns include EUR/USD moves.")
 
     st.subheader("What's inside")
@@ -204,7 +266,7 @@ elif page == "Fund details":
             h = pd.DataFrame(comp["holdings"])
             fig = px.bar(h[::-1], x="weight", y="name", orientation="h", labels={"weight": "% of fund", "name": ""})
             fig.update_layout(height=360, margin=dict(t=10))
-            st.plotly_chart(fig, width="stretch")
+            show_chart(fig)
             st.caption(f"Top {len(h)} = {h['weight'].sum():.1f}% of the fund.")
         else:
             st.write("Yahoo has no holdings data for this ETF.")
@@ -214,13 +276,18 @@ elif page == "Fund details":
             sec = pd.Series(comp["sectors"]).sort_values()
             fig = px.bar(x=sec.values, y=sec.index, orientation="h", labels={"x": "% of fund", "y": ""})
             fig.update_layout(height=360, margin=dict(t=10))
-            st.plotly_chart(fig, width="stretch")
+            show_chart(fig)
         else:
             st.write("Yahoo has no sector data for this ETF.")
     st.caption(
-        f"Source: Yahoo Finance, as of {comp['as_of']}. Country split (e.g. how much is US) and full holdings: "
+        f"Source: Yahoo Finance, as of {comp['as_of']}. Full holdings: "
         f"see the [justETF profile]({r['justetf_url']}) or the issuer's factsheet."
     )
+
+    st.subheader("Which countries the money is in")
+    with st.spinner("Downloading the provider's holdings file (first time only, then saved for a week)..."):
+        cs = countries.country_split(pick)
+    show_country_split(cs, r)
 
 elif page == "Compare":
     st.title("Compare ETFs")
@@ -238,13 +305,13 @@ elif page == "Compare":
         st.markdown("**What €10,000 would have become** (dividends reinvested, before taxes and broker fees)")
         fig = go.Figure([go.Scatter(x=growth.index, y=growth[t], name=label[t][:45]) for t in picks])
         fig.update_layout(height=420, margin=dict(t=10), yaxis_title="€", legend=dict(orientation="h", y=-0.15))
-        st.plotly_chart(fig, width="stretch")
+        show_chart(fig)
 
         dd = w / w.cummax() - 1
         st.markdown("**How deep each one fell** (drawdown from previous peak)")
         fig = go.Figure([go.Scatter(x=dd.index, y=dd[t] * 100, name=t.replace(".DE", "")) for t in picks])
         fig.update_layout(height=260, margin=dict(t=10), yaxis_title="%")
-        st.plotly_chart(fig, width="stretch")
+        show_chart(fig)
 
         rows = []
         for t in picks:
@@ -260,6 +327,28 @@ elif page == "Compare":
             })
         st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
         st.caption("A higher return over one period often comes with a deeper drawdown. Try changing the period: rankings flip.")
+
+        st.markdown("**Which countries the money is in** (% of each fund)")
+        with st.spinner("Downloading holdings files (first time only, then saved for a week)..."):
+            splits = {t: countries.country_split(t) for t in picks}
+        have = {t: cs for t, cs in splits.items() if cs["countries"]}
+        if have:
+            table = pd.DataFrame({t.replace(".DE", ""): pd.Series(cs["countries"], dtype=float) for t, cs in have.items()}).fillna(0)
+            main = table.drop(index=countries.CASH, errors="ignore").max(axis=1).sort_values(ascending=False)
+            keep = list(main.index[:8])
+            rest = table.drop(index=keep + [countries.CASH], errors="ignore").sum()
+            shown = pd.concat([table.loc[keep], rest.to_frame("All other countries").T])
+            if countries.CASH in table.index:
+                shown.loc[countries.CASH] = table.loc[countries.CASH]
+            fig = go.Figure([go.Bar(name=c, y=shown.columns, x=shown.loc[c], orientation="h",
+                                    hovertemplate=f"{c}: %{{x:.1f}}%<extra></extra>") for c in shown.index])
+            fig.update_layout(barmode="stack", height=90 + 45 * len(shown.columns), margin=dict(t=10),
+                              xaxis_title="% of fund", legend=dict(orientation="h", y=-0.25))
+            show_chart(fig)
+            st.dataframe(shown.round(1).rename_axis("Country").reset_index(), hide_index=True, width="stretch")
+        for t, cs in splits.items():
+            r = df[df["yf_ticker"] == t].iloc[0]
+            st.caption(f"**{t.replace('.DE', '')}**: {country_note(cs, r)}")
     else:
         st.write("Pick at least two ETFs.")
 
@@ -286,7 +375,7 @@ elif page == "Monthly investing":
         if rows:
             fig.add_scatter(x=plan.index, y=plan["invested"], name="Money put in", line=dict(dash="dash", color="grey"))
             fig.update_layout(height=420, margin=dict(t=10), yaxis_title="€")
-            st.plotly_chart(fig, width="stretch")
+            show_chart(fig)
             st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
             st.caption("Ignores broker fees, currency conversion fees and taxes. If a fund is younger than the period, it starts at its first price. "
                        "'Lowest point' shows the worst moment: how far below your deposits you were.")
