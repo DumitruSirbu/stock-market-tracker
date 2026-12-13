@@ -1,0 +1,45 @@
+"""Plain-language explanations shown as tooltips and on the Learn page."""
+
+GLOSSARY = {
+    "TER": ("Total expense ratio: the yearly fee the fund takes, already subtracted from the price. "
+            "0.20% means €2 a year on every €1,000.",
+            "Fees compound. Over 20 years a 0.50% fee instead of 0.10% costs roughly 8% of your final money."),
+    "Fund size": ("How much money is invested in the fund, in millions of euros.",
+                  "Small funds (under €100m) are more likely to be closed, which forces you to sell. Big funds are also cheaper to trade."),
+    "Acc / Dist": ("Accumulating (Acc) funds reinvest dividends automatically; distributing (Dist) funds pay them to your account.",
+                   "Acc is convenient for monthly investing. Whether it is better for taxes depends on your country of tax residence: check before choosing."),
+    "Replication": ("Physical funds buy the shares (all of them, or a representative sample). Synthetic funds use a swap contract with a bank.",
+                    "Physical is easier to understand. Synthetic is regulated and collateralised, but adds a counterparty."),
+    "Domicile": ("The country where the fund is legally based. IE = Ireland, DE = Germany, LU = Luxembourg.",
+                 "Irish funds pay 15% US dividend tax instead of 30%, which slightly helps US-heavy funds."),
+    "Return": ("How much the price grew. 3y and 5y figures are per year (annualised).",
+               "Past returns do not predict future ones. Funds that topped the charts rarely stay on top: S&P found only 1–4% of top-quartile European equity funds stayed in the top quartile five years in a row."),
+    "Volatility": ("How much the price typically swings in a year (standard deviation of returns, annualised).",
+                   "A world stock fund is usually around 12–18%. Higher means a bumpier ride, not necessarily a better result."),
+    "Max drawdown": ("The worst fall from a peak to a bottom in the period. −34% means €10,000 temporarily became €6,600.",
+                     "This is the best way to ask yourself: could I keep investing calmly through this?"),
+    "Worst year": ("The worst calendar-year return in the price history we have.", "Another way to picture the bad years."),
+    "Tracking difference": ("How much the fund's return differs from its index each year. Usually close to minus the TER, sometimes better.",
+                            "It is the real cost of the fund. Not computed here (needs index data); see the justETF link for each fund."),
+    "Beginner checklist": ("Four simple checks: diversified (world or broad region), TER ≤ 0.25%, size ≥ €500m, at least 5 years old.",
+                           "It is not a recommendation. It filters out funds that are concentrated, expensive, small or new."),
+}
+
+CONCEPTS = [
+    ("What an ETF is",
+     "An ETF is a basket of many shares that you buy in one go on a stock exchange. A world ETF like VWCE holds thousands of companies in dozens of countries, so one company going bust barely matters."),
+    ("Why the world is ~60–70% US",
+     "Index funds weight companies by their stock-market value. US companies are worth about 60–65% of the world's listed market (about 72% of developed markets only), so a world fund is mostly US. That is a fact about the market, not a choice by the fund."),
+    ("World vs regions vs sectors",
+     "A world fund already contains the US, Europe, Japan and (for All-World/ACWI) emerging markets, and every sector. Adding a separate US or tech fund on top doubles down on what you already own. Sector and theme funds are concentrated bets: they can beat the world fund for years and then fall much harder."),
+    ("Why not pick the best performer",
+     "Last year's winner is usually a sector that happened to boom. Research on European funds shows performance rarely persists. For index funds tracking the same index, the differences that last are cost, size and how well they track."),
+    ("Monthly investing",
+     "Putting the same amount in every month (cost averaging) means you buy more units when prices are low. It does not avoid losses, but it removes the stress of timing the market. The simulator page shows how it would have worked."),
+    ("What can go wrong",
+     "World stock funds fell about a third in early 2020 and more than half in 2008–2009 (in euros). Money you need within ~5 years should not be in stock ETFs."),
+    ("Taxes depend on where you live",
+     "Accumulating funds are not tax-free everywhere. Some countries tax dividends even if they are reinvested, some tax only when you sell. Check the rules of your tax residence before choosing Acc vs Dist."),
+    ("Where to check the details",
+     "Each fund page links to justETF, which shows full holdings, countries, sectors and tracking difference, and to the issuer's own page with the official factsheet and KID (key information document)."),
+]
