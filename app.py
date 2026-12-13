@@ -9,7 +9,7 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
-from etf import market, metrics
+from etf import countries, market, metrics
 from etf.learn import CONCEPTS, GLOSSARY
 from etf.universe import BROKER_CHOICES, load_brokers, load_universe, save_brokers
 
@@ -79,6 +79,42 @@ def apply_broker_filter(d: pd.DataFrame) -> pd.DataFrame:
         d = d[~((d["ibkr"] == "No") & (d["xtb"] == "No"))]
     return d
 
+
+
+def country_note(cs: dict, r) -> str:
+    """One line saying where the numbers come from, or why there are none."""
+    if cs["countries"]:
+        src = f"[{cs['source']} holdings file]({cs['url']})" if cs.get("url") else cs.get("source") or "provider"
+        note = (f"Source: {src}, holdings as of {cs.get('as_of') or 'date not stated in the file'}, "
+                f"downloaded {cs.get('fetched') or 'today'}. Weights of all holdings added up per country.")
+        if cs.get("stale_error"):
+            note += f" The latest refresh failed, so this is the last saved copy ({cs['stale_error']})."
+        return note
+    return f"{cs.get('error') or 'No country data.'} See the countries on the [justETF profile]({r['justetf_url']})."
+
+
+def show_country_split(cs: dict, r) -> None:
+    if not cs["countries"]:
+        st.info(country_note(cs, r))
+        return
+    allc = pd.Series(cs["countries"], dtype=float)
+    top = countries.top_n(cs["countries"], 10)
+    left, right = st.columns([3, 2])
+    with left:
+        colors = ["#95a5a6" if k in ("All other countries", countries.CASH) else "#2e86c1" for k in top.index]
+        fig = go.Figure(go.Bar(x=top.values[::-1], y=top.index[::-1], orientation="h", marker_color=colors[::-1],
+                               text=[f"{v:.1f}%" for v in top.values[::-1]], textposition="outside"))
+        fig.update_layout(height=40 + 30 * len(top), margin=dict(t=10, b=10, r=40), xaxis_title="% of fund")
+        st.plotly_chart(fig, width="stretch")
+    with right:
+        n = len(allc.drop(countries.CASH, errors="ignore"))
+        biggest = allc.drop(countries.CASH, errors="ignore")
+        st.metric("Largest country", f"{biggest.index[0]} {biggest.iloc[0]:.1f}%" if n else "n/a")
+        st.metric("Number of countries", n)
+        with st.expander("All countries (table)"):
+            st.dataframe(pd.DataFrame({"Country": allc.index, "% of fund": allc.values.round(2)}),
+                         hide_index=True, width="stretch")
+    st.caption(country_note(cs, r))
 
 label = dict(zip(df["yf_ticker"], df["yf_ticker"].str.replace(".DE", "", regex=False) + " · " + df["name"]))
 
@@ -218,9 +254,14 @@ elif page == "Fund details":
         else:
             st.write("Yahoo has no sector data for this ETF.")
     st.caption(
-        f"Source: Yahoo Finance, as of {comp['as_of']}. Country split (e.g. how much is US) and full holdings: "
+        f"Source: Yahoo Finance, as of {comp['as_of']}. Full holdings: "
         f"see the [justETF profile]({r['justetf_url']}) or the issuer's factsheet."
     )
+
+    st.subheader("Which countries the money is in")
+    with st.spinner("Downloading the provider's holdings file (first time only, then saved for a week)..."):
+        cs = countries.country_split(pick)
+    show_country_split(cs, r)
 
 elif page == "Compare":
     st.title("Compare ETFs")
@@ -260,6 +301,28 @@ elif page == "Compare":
             })
         st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
         st.caption("A higher return over one period often comes with a deeper drawdown. Try changing the period: rankings flip.")
+
+        st.markdown("**Which countries the money is in** (% of each fund)")
+        with st.spinner("Downloading holdings files (first time only, then saved for a week)..."):
+            splits = {t: countries.country_split(t) for t in picks}
+        have = {t: cs for t, cs in splits.items() if cs["countries"]}
+        if have:
+            table = pd.DataFrame({t.replace(".DE", ""): pd.Series(cs["countries"], dtype=float) for t, cs in have.items()}).fillna(0)
+            main = table.drop(index=countries.CASH, errors="ignore").max(axis=1).sort_values(ascending=False)
+            keep = list(main.index[:8])
+            rest = table.drop(index=keep + [countries.CASH], errors="ignore").sum()
+            shown = pd.concat([table.loc[keep], rest.to_frame("All other countries").T])
+            if countries.CASH in table.index:
+                shown.loc[countries.CASH] = table.loc[countries.CASH]
+            fig = go.Figure([go.Bar(name=c, y=shown.columns, x=shown.loc[c], orientation="h",
+                                    hovertemplate=f"{c}: %{{x:.1f}}%<extra></extra>") for c in shown.index])
+            fig.update_layout(barmode="stack", height=90 + 45 * len(shown.columns), margin=dict(t=10),
+                              xaxis_title="% of fund", legend=dict(orientation="h", y=-0.25))
+            st.plotly_chart(fig, width="stretch")
+            st.dataframe(shown.round(1).rename_axis("Country").reset_index(), hide_index=True, width="stretch")
+        for t, cs in splits.items():
+            r = df[df["yf_ticker"] == t].iloc[0]
+            st.caption(f"**{t.replace('.DE', '')}**: {country_note(cs, r)}")
     else:
         st.write("Pick at least two ETFs.")
 
