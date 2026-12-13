@@ -353,6 +353,9 @@ def _download_split(ticker: str) -> dict:
         result["error"] = "The provider publishes no holdings file we can read for this ETF."
         return result
     source = match.iloc[0]
+    if source["parser"] not in PROVIDERS:
+        result["error"] = f"Unknown parser '{source['parser']}' in holdings_sources.csv."
+        return result
     provider = PROVIDERS[source["parser"]]
     result.update(source=source["provider"], page=source["page"] or None, note=provider.note,
                   url=None if source["parser"] in API_PARSERS else source["url"] or None)
